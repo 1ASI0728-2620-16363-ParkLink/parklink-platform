@@ -72,6 +72,8 @@ export class Copilot{
     const {kind='hold',...payload}=row.payload;
     z.enum(['hold','hold_and_pay','confirm','cancel']).parse(kind);
     await tx.query('UPDATE confirmations SET consumed_at=now() WHERE id=$1',[id]);
+    // Guardamos el comando en la misma transacción que consume la autorización del usuario.
+    // El publicador de la outbox lo enviará a RabbitMQ; aquí aún no se confirma la reserva.
     await enqueue(tx,`reservation.${kind}.v1`,{...payload,commandId:id},r.actor.id,r.correlationId,EXCHANGE.COMMANDS,id);
     await enqueue(tx,'agent.human-confirmed.v1',{commandId:id,spaceId:payload.spaceId,reservationId:payload.reservationId,amount:row.summary.amount},r.actor.id,r.correlationId);
    }
@@ -109,6 +111,8 @@ export class Copilot{
     const context:IntentContext={now:new Date().toISOString(),start:p.start,end:p.end,history:(claim.history??[]).map(h=>({user:String(h.user_text),assistant:String(h.assistant)})),memory:claim.memory??{}};
     const engine=this.provider??new NvidiaIntentProvider();
    let intent;
+   // El harness entrega el mensaje y el contexto al modelo para interpretar la intención.
+   // ParkLink ejecuta las consultas y exige confirmación para las acciones sensibles.
     try{intent=clearIntent(p.message,await engine.interpret(p.message,context));}
      catch{intent=directIntent(p.message);if(!intent){await pool.query('DELETE FROM chat_turns WHERE id=$1 AND status=$2',[p.requestId,'PENDING']);throw new ServiceUnavailableException('LINK no está disponible. Inténtalo de nuevo más tarde.');}}
    const result=await this.executeIntent(intent,p,r);

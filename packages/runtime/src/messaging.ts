@@ -27,8 +27,10 @@ export class Bus {
       connection.on('close', () => { this.channel = undefined; if (!this.stopped) this.retry = setTimeout(() => void this.start(), 3000); });
       const ch = await connection.createConfirmChannel();
       ch.on('error', () => {}); ch.on('close', () => { this.channel = undefined; if (!this.stopped) void connection.close().catch(() => {}); });
+      // Los exchanges separan las órdenes por ejecutar de los eventos que ya ocurrieron.
       for (const exchange of Object.values(EXCHANGE)) await ch.assertExchange(exchange, 'topic', { durable: true });
       await ch.prefetch(8);
+      // Se declaran todas las colas antes de publicar, aunque su consumidor aún no esté conectado.
       const topology = [
         {queue:'reservation.commands.v1',exchange:EXCHANGE.COMMANDS,keys:['reservation.*.v1']},
         {queue:'payment.commands.v1',exchange:EXCHANGE.COMMANDS,keys:['payment.*.v1']},
@@ -39,6 +41,8 @@ export class Bus {
         {queue:'audit.events.v1',exchange:EXCHANGE.EVENTS,keys:['#']}
       ];
       for (const s of [...topology,...this.subscriptions.filter(s=>!topology.some(t=>t.queue===s.queue))]) {
+        // Cada cola durable recibe mensajes según sus claves de enrutamiento.
+        // La cola .retry los devuelve tras 3 segundos y la .dlq conserva los que agotan sus reintentos.
         const dead = `${s.queue}.dlq`; const retry = `${s.queue}.retry`;
         await ch.assertQueue(dead, { durable: true, arguments: { 'x-queue-type': 'quorum' } });
         await ch.bindQueue(dead, EXCHANGE.DEAD, s.queue);
@@ -50,6 +54,7 @@ export class Bus {
         const retry = `${s.queue}.retry`;
         await ch.consume(s.queue, async raw => {
           if (!raw) return;
+          // RabbitMQ recibe el acuse solo después de que el manejador termina correctamente.
           try { await s.handler(MessageSchema.parse(JSON.parse(raw.content.toString()))); ch.ack(raw); }
           catch (error) {
             console.error(JSON.stringify({event:'message_handler_retry',queue:s.queue,messageId:raw.properties.messageId,code:(error as {code?:string}).code,error:error instanceof Error ? error.message.slice(0,200) : 'invalid_message'}));

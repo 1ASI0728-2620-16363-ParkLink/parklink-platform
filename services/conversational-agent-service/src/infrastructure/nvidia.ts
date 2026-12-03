@@ -24,6 +24,8 @@ export class NvidiaIntentProvider implements IntentProvider{
  async health(){return this.configured();}
  async interpret(text:string,context:IntentContext){
   if(process.env.LINK_INFERENCE_ENABLED!=='true')throw new Error('LINK inference has not been enabled');
+  // Este POST envía a Nemotron el esquema de intención, el mensaje y hasta seis turnos de contexto.
+  // La clave se toma del entorno del servidor.
   const response=await fetch(this.endpoint,{method:'POST',headers:{authorization:`Bearer ${this.apiKey}`,accept:'application/json','content-type':'application/json'},body:JSON.stringify({
     model:this.model,max_tokens:1024,stream:false,temperature:0.2,chat_template_kwargs:{enable_thinking:false},
    messages:[
@@ -33,6 +35,7 @@ export class NvidiaIntentProvider implements IntentProvider{
   }),signal:AbortSignal.timeout(15000)});
   if(!response.ok)throw new Error(`NVIDIA inference failed with HTTP ${response.status}`);
   const body=NvidiaResponseSchema.parse(await response.json());
+  // Validamos el JSON del modelo antes de devolver la intención al harness.
   return parseIntent(textContent(body.choices[0]!.message.content));
  }
 }

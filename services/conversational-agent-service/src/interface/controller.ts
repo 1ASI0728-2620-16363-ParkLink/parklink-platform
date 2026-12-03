@@ -4,6 +4,7 @@ import { Copilot } from '../application/copilot';
 @Controller(['copilot','link'])export class CopilotController{
  private readonly copilot=new Copilot();
  @Get('status')status(){return this.copilot.status();}
+ // El móvil envía el mensaje a /copilot/chat o /link/chat; ambos usan el mismo flujo de LINK.
  @Post('chat')chat(@Body()body:unknown,@Req()r:AuthRequest){return this.copilot.chat(body,r);}
  @Post('search')search(@Body()body:unknown,@Req()r:AuthRequest){return this.copilot.search(body,r);}
  @Post('propose-hold')propose(@Body()body:unknown,@Req()r:AuthRequest){return this.copilot.propose(body,r);}
