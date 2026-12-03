@@ -1,45 +1,20 @@
-# ParkLink Copilot: OpenCode runtime and consent
+# LINK: interpretación y confirmación
 
-## How to open it
+Abra LINK con un doble toque en la pantalla principal autenticada o con el botón del asistente. Puede escribir o dictar un mensaje y elegir el horario de reserva.
 
-Double-tap the authenticated application's content, or use the visible sparkle button in the app bar. The shortcut observes pointer events without claiming map gestures. Multi-touch, drags and taps while the keyboard is open are ignored. With accessible navigation enabled, double-tap is reserved for the screen reader; use the labelled button instead.
+## De la solicitud a la intención
 
-Choose an interval in Lima time before asking to reserve. Examples: “Busca el estacionamiento más cercano”, “Busca el más barato”, “Reserva el lugar más barato”, “Muéstrame mis reservas”. Results are real Discovery queries. The backend ranks the whole geographic query by price or distance, not just an arbitrary client-side sample. “Nearest” means nearest to the supplied map centre, not a claim of device GPS accuracy.
+1. El móvil envía texto, ubicación y horario a `POST /copilot/chat`. `/link/chat` es un alias.
+2. El [controlador](../services/conversational-agent-service/src/interface/controller.ts) delega en [Copilot](../services/conversational-agent-service/src/application/copilot.ts), que comprueba la sesión, recupera hasta seis turnos y usa el [adaptador NVIDIA NIM](../services/conversational-agent-service/src/infrastructure/nvidia.ts).
+3. Nemotron devuelve una intención. [`IntentSchema`](../services/conversational-agent-service/src/domain/intent.ts) valida búsqueda, reserva, consulta de reservas, pago, cancelación o aclaración. El modelo no ejecuta herramientas ni determina importes o resultados de pago.
+4. El backend consulta los servicios de ParkLink y devuelve resultados o una propuesta. La memoria de conversación está asociada a la cuenta y, después de un turno exitoso, la sesión caduca tras 24 horas de inactividad.
 
-## What runs in the background
+## De la propuesta a la reserva
 
-`opencode-runtime` is a real OpenCode 1.19.5 server in an independent container. The conversational service uses the official `@opencode-ai/sdk/v2`, creates an ephemeral session, supplies `domain/personality.ts`, requests a strict intent schema and deletes the session after the turn. The persona is warm, concise, professional and explicit about uncertainty; it is not a coding assistant inside this product.
+La propuesta identifica al usuario, la acción, el recurso, el importe y la revisión aplicable. Caduca a los cinco minutos. Tras revisar el importe, el usuario puede autorizarla por voz, por texto o con el botón. La app usa `POST /copilot/confirm/:id`; el backend registra el consumo de la autorización y el comando en la misma transacción.
 
-The runtime has no host filesystem mounts, personal OpenCode settings, personal authentication files, Docker socket, PostgreSQL credentials or application JWTs. It runs non-root with dropped capabilities, a read-only filesystem and bounded writable tmpfs directories. Its HTTP API is private and password-protected; it is not exposed as a public API. The application does not modify your personal OpenCode installation or this coding session's configuration.
+El servicio de Reservas consume el comando por [RabbitMQ](../infrastructure/rabbitmq/README.md). Cuando Pagos publica la autorización, Reservas puede confirmar la plaza. La app consulta el resultado con `GET /copilot/commands/:id` y verifica el estado de la reserva. Los pagos de la demo usan un proveedor de prueba.
 
-Each session denies all built-in tools, with only the internal structured-output tool permitted. Shell, file access, browsing, delegation and editing are explicitly disabled. Permissions alone are not treated as a sandbox; the independent container provides the execution boundary. OpenCode interprets intent; authenticated deterministic handlers, not the model, invoke ParkLink APIs and commands.
+## Configuración
 
-## Free-only inference
-
-Before any model prompt, the adapter checks the isolated runtime's `opencode` model metadata. Input, output and cache prices must all be advertised as zero. It tries at most three verified free models, each in its own isolated session with an eight-second prompt timeout and no structured-output retries. Only the latest three turns are supplied as history. No paid provider or personal credentials are used. If all candidates fail, inference is refused rather than silently choosing a paid provider.
-
-The supplied runtime previously timed out during live inference. **Generative output is not claimed as verified.** OpenCode is required for chat: if inference is unavailable, the request returns an error and no guided interpretation or action is performed.
-
-The Compose service enables inference. `COPILOT_ENABLED=false` disables the feature without affecting visual booking. `node scripts/copilot-smoke.mjs` tests the real default model path; a passing mocked SDK test does not prove live inference works.
-
-## Actions and financial authority
-
-| Action | Before confirmation | After explicit confirmation |
-|---|---|---|
-| Search/list | Authorized read only | No mutation needed |
-| Reserve via chat | Server selects candidate and quotes exact interval/price/revision | One command creates the hold and initiates sandbox payment atomically; confirmation follows the payment event |
-| Explicit hold | Server quotes exact interval/price/revision | Durable hold command; no payment yet |
-| Pay | Server reads the authenticated driver's current reservation and amount | Authorization command; Reservation must later confirm |
-| Cancel | Server quotes the applicable refund and policy | Cancellation command and separate refund saga |
-
-Tokens are actor-bound, one-use/idempotent and expire after five minutes. They bind action, resource, price, offer/reservation version and cancellation refund as applicable. Price changes or stale versions fail closed. Model output cannot set user identity, charge amount, payment result, refund amount, endpoints or SQL. The chat's “yes” text does not consume a token: a dedicated confirmation button is required.
-
-Messages have request IDs and payload hashes; replay returns the persisted response instead of generating another proposal. Conversation ownership is checked on every request. Twelve messages per actor per minute are allowed, input/history are bounded, and the conversation store expires after at most 24 hours of inactivity. No JWTs or provider secrets are stored with conversation history. A cancelled reservation is not described as an already credited refund.
-
-## Known limits
-
-- Chat requires the free provider to be available.
-- Paid providers are deliberately not enabled by this implementation.
-- Voice recognition, extensions and owner publication tools are not part of the current allowlist.
-- The user must provide exact reservation times; the assistant must not invent them from vague phrases.
-- A deployment should add network egress restrictions, provider retention review and a secrets manager before production approval.
+Configure `NVIDIA_API_KEY` en el entorno del servicio. `LINK_ENABLED` habilita LINK; `LINK_INFERENCE_ENABLED` habilita las llamadas al modelo. `NVIDIA_API_URL` y `NVIDIA_MODEL` permiten configurar el proveedor y el modelo. `GET /link/status` informa su configuración y `node scripts/copilot-smoke.mjs` comprueba el flujo local.

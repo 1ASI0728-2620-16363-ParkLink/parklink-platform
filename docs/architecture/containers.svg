@@ -63,7 +63,7 @@
 <polygon fill="#ffffff" stroke="#444444" points="1120.95,-958.2 794.1,-958.2 794.1,-800 1120.95,-800 1120.95,-958.2"/>
 <text xml:space="preserve" text-anchor="start" x="822.9" y="-905.3" font-family="Arial" font-size="34.00" fill="#444444">Owner dashboard</text>
 <text xml:space="preserve" text-anchor="start" x="881.4" y="-885.55" font-family="Arial" font-size="19.00" fill="#444444">[Container: React]</text>
-<text xml:space="preserve" text-anchor="start" x="842.4" y="-847.8" font-family="Arial" font-size="24.00" fill="#444444">Read&#45;only monitoring</text>
+<text xml:space="preserve" text-anchor="start" x="842.4" y="-847.8" font-family="Arial" font-size="24.00" fill="#444444">Parking management</text>
 <text xml:space="preserve" text-anchor="start" x="907.65" y="-823.8" font-family="Arial" font-size="24.00" fill="#444444">interface.</text>
 </g>
 <!-- 2&#45;&gt;9 -->
@@ -77,7 +77,7 @@
 <g id="5" class="node">
 <title>5</title>
 <polygon fill="#ffffff" stroke="#444444" points="3123.75,-238.2 2779.65,-238.2 2779.65,-80 3123.75,-80 3123.75,-238.2"/>
-<text xml:space="preserve" text-anchor="start" x="2808.45" y="-185.3" font-family="Arial" font-size="34.00" fill="#444444">OpenCode runtime</text>
+<text xml:space="preserve" text-anchor="start" x="2808.45" y="-185.3" font-family="Arial" font-size="34.00" fill="#444444">NVIDIA NIM</text>
 <text xml:space="preserve" text-anchor="start" x="2874.83" y="-165.55" font-family="Arial" font-size="19.00" fill="#444444">[Software System]</text>
 <text xml:space="preserve" text-anchor="start" x="2818.95" y="-127.8" font-family="Arial" font-size="24.00" fill="#444444">Interprets conversational</text>
 <text xml:space="preserve" text-anchor="start" x="2912.7" y="-103.8" font-family="Arial" font-size="24.00" fill="#444444">intents.</text>
@@ -273,7 +273,7 @@
 <polygon fill="#444444" stroke="#444444" points="2768.06,-153.99 2777.92,-150.12 2767.8,-146.99 2768.06,-153.99"/>
 <text xml:space="preserve" text-anchor="start" x="2480.78" y="-323.3" font-family="Arial" font-size="24.00" fill="#444444">Requests intent</text>
 <text xml:space="preserve" text-anchor="start" x="2493.9" y="-299.3" font-family="Arial" font-size="24.00" fill="#444444">interpretation</text>
-<text xml:space="preserve" text-anchor="start" x="2535.15" y="-280.05" font-family="Arial" font-size="19.00" fill="#444444">[HTTP]</text>
+<text xml:space="preserve" text-anchor="start" x="2535.15" y="-280.05" font-family="Arial" font-size="19.00" fill="#444444">[HTTPS]</text>
 </g>
 <!-- 17&#45;&gt;13 -->
 <g id="65" class="edge">

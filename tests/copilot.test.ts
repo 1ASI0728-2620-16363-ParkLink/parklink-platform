@@ -2,8 +2,23 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
 import {randomUUID} from 'node:crypto';
-import {IntentSchema,ChatInputSchema} from '../services/conversational-agent-service/src/domain/intent';
-import {OpenCodeIntentProvider} from '../services/conversational-agent-service/src/infrastructure/opencode';
+import {IntentSchema,ChatInputSchema,directIntent} from '../services/conversational-agent-service/src/domain/intent';
+import {NvidiaIntentProvider} from '../services/conversational-agent-service/src/infrastructure/nvidia';
+
+test('direct command recovery produces schema-valid map searches and proposals',()=>{
+ for(const message of ['busca el espacio mas cercano','Busca el más barato','reserva el lugar mas cercano y barato','Reserva este estacionamiento']){
+  const intent=directIntent(message);
+  assert.ok(intent,message);
+  assert.equal(IntentSchema.safeParse(intent).success,true);
+  assert.equal(intent.action,message.toLowerCase().startsWith('reserva')?'reserve':'search');
+ }
+ assert.equal(directIntent('Busca el más barato')?.sort,'cheapest');
+});
+test('direct command recovery never drops locations, prices, conditions or negation',()=>{
+ for(const message of ['No reserves el lugar más cercano','Busca el más cercano en Miraflores','Busca el más barato por menos de 5 soles','Si hay espacio reserva','Cancela mi reserva','Qué es un estacionamiento','hola']){
+  assert.equal(directIntent(message),undefined,message);
+ }
+});
 
 test('intent schema rejects computer tools and client-provided financial outcomes',()=>{
  assert.equal(IntentSchema.safeParse({action:'bash',command:'delete files'}).success,false);
@@ -11,51 +26,34 @@ test('intent schema rejects computer tools and client-provided financial outcome
  assert.equal(IntentSchema.safeParse({...p,paymentApproved:true}).success,false);
  assert.equal(ChatInputSchema.safeParse({requestId:randomUUID(),message:'Busca',latitude:100,longitude:0}).success,false);
 });
-test('OpenCode tries another verified free model when the first fails',async()=>{
- const previous={url:process.env.OPENCODE_URL,password:process.env.OPENCODE_SERVER_PASSWORD,enabled:process.env.OPENCODE_INFERENCE_ENABLED};
- const prompted:string[]=[],deleted:string[]=[];let sessions=0;
- const output={action:'search',sort:'nearest',text:'',start:null,end:null,reservationId:null,maxRate:null,reply:'Buscaré espacios.'};
- const free={cost:{input:0,output:0,cache:{read:0,write:0}}};
+test('NVIDIA Nemotron receives a closed intent prompt and returns a validated intent',async()=>{
+ const previous={url:process.env.NVIDIA_API_URL,key:process.env.NVIDIA_API_KEY,enabled:process.env.LINK_INFERENCE_ENABLED};
+ const output={action:'search',sort:'nearest',text:'',start:null,end:null,reservationId:null,maxRate:null,maxDistance:null,alternative:false,reply:'Buscaré espacios.'};
  const server=createServer(async(req,res)=>{
-  let raw='';for await(const part of req)raw+=part;res.setHeader('content-type','application/json');
-  if(req.url==='/provider'){res.end(JSON.stringify({all:[{id:'opencode',models:{'glm-5.3-flash-free':free,'deepseek-v4.1-flash-free':free,'mimo-v2.6-flash-free':{cost:{input:1,output:0,cache:{read:0,write:0}}}}}],connected:['opencode'],default:{opencode:'mimo-v2.6-flash-free'}}));return;}
-  if(req.url==='/session'&&req.method==='POST'){res.end(JSON.stringify({id:`ses_${++sessions}`}));return;}
-  if(req.url?.endsWith('/message')){const body=JSON.parse(raw);prompted.push(body.model.modelID);assert.equal(body.format.retryCount,0);res.end(JSON.stringify({info:prompted.length===1?{error:{name:'failed'}}:{structured:output},parts:[]}));return;}
-  if(req.method==='DELETE')deleted.push(req.url!);res.end('true');
+   let raw='';for await(const part of req)raw+=part;const body=JSON.parse(raw);res.setHeader('content-type','application/json');
+   assert.equal(body.chat_template_kwargs.enable_thinking,false);
+  assert.equal(req.headers.authorization,'Bearer nvidia-test-key');assert.equal(body.model,'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning');assert.equal(body.stream,false);assert.equal(body.messages[0].role,'system');assert.match(body.messages[0].content,/no tools/);assert.match(body.messages[0].content,/Intent JSON Schema/);assert.equal(body.messages[1].content[0].type,'text');
+  res.end(JSON.stringify({choices:[{message:{content:JSON.stringify(output)}}]}));
  });
  await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));const address=server.address();assert.ok(address&&typeof address!=='string');
- process.env.OPENCODE_URL=`http://127.0.0.1:${address.port}`;process.env.OPENCODE_SERVER_PASSWORD='isolated-test-secret';process.env.OPENCODE_INFERENCE_ENABLED='true';
- try{assert.deepEqual(await new OpenCodeIntentProvider().interpret('Busca',{now:new Date().toISOString(),history:[]}),output);assert.deepEqual(prompted,['glm-5.3-flash-free','deepseek-v4.1-flash-free']);assert.equal(deleted.length,2);}
- finally{for(const[key,value]of Object.entries({OPENCODE_URL:previous.url,OPENCODE_SERVER_PASSWORD:previous.password,OPENCODE_INFERENCE_ENABLED:previous.enabled})){if(value===undefined)delete process.env[key];else process.env[key]=value;}await new Promise<void>(resolve=>server.close(()=>resolve()));}
+ process.env.NVIDIA_API_URL=`http://127.0.0.1:${address.port}/v1/chat/completions`;process.env.NVIDIA_API_KEY='nvidia-test-key';process.env.LINK_INFERENCE_ENABLED='true';
+ try{assert.deepEqual(await new NvidiaIntentProvider().interpret('Busca',{now:new Date().toISOString(),history:[],memory:{}}),output);}
+ finally{for(const[key,value]of Object.entries({NVIDIA_API_URL:previous.url,NVIDIA_API_KEY:previous.key,LINK_INFERENCE_ENABLED:previous.enabled})){if(value===undefined)delete process.env[key];else process.env[key]=value;}await new Promise<void>(resolve=>server.close(()=>resolve()));}
 });
-test('OpenCode SDK uses isolated session, personality, tool denial and session cleanup',async()=>{
- const previous={url:process.env.OPENCODE_URL,password:process.env.OPENCODE_SERVER_PASSWORD,enabled:process.env.OPENCODE_INFERENCE_ENABLED};
- let created=0,prompted=0,deleted=0,paid=false;
- const output={action:'search',sort:'cheapest',text:'',start:null,end:null,reservationId:null,maxRate:null,reply:'Buscaré opciones económicas.'};
+test('NVIDIA provider rejects malformed model output and never enables actions itself',async()=>{
+ const previous={url:process.env.NVIDIA_API_URL,key:process.env.NVIDIA_API_KEY,enabled:process.env.LINK_INFERENCE_ENABLED};
  const server=createServer(async(req,res)=>{
-  assert.equal(req.headers.authorization,`Basic ${Buffer.from('opencode:isolated-test-secret').toString('base64')}`);
-  let raw='';for await(const part of req)raw+=part;
   res.setHeader('content-type','application/json');
-  if(req.url==='/provider'){res.end(JSON.stringify({all:[{id:'opencode',models:{'free-default':{cost:{input:paid?1:0,output:0,cache:{read:0,write:0}}}}}],connected:['opencode'],default:{opencode:'free-default'}}));return;}
-  if(req.url==='/session'&&req.method==='POST'){
-   created++;const body=JSON.parse(raw);assert.deepEqual(body.permission[0],{permission:'*',pattern:'*',action:'deny'});res.end(JSON.stringify({id:'ses_test'}));return;
-  }
-  if(req.url==='/session/ses_test/message'){
-   prompted++;const body=JSON.parse(raw);assert.match(body.system,/ParkLink Copilot/);assert.match(body.system,/human confirmation/);assert.equal(body.tools.bash,false);assert.equal(body.tools.task,false);assert.equal(body.tools.read,false);assert.equal(body.format.type,'json_schema');res.end(JSON.stringify({info:{structured:output},parts:[]}));return;
-  }
-  if(req.method==='DELETE')deleted++;
-  res.end('true');
+  assert.equal(req.method,'POST');res.end(JSON.stringify({choices:[{message:{content:'not-json'}}]}));
  });
  await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
  const address=server.address();assert.ok(address&&typeof address!=='string');
- process.env.OPENCODE_URL=`http://127.0.0.1:${address.port}`;process.env.OPENCODE_SERVER_PASSWORD='isolated-test-secret';process.env.OPENCODE_INFERENCE_ENABLED='true';
+ process.env.NVIDIA_API_URL=`http://127.0.0.1:${address.port}`;process.env.NVIDIA_API_KEY='nvidia-test-key';process.env.LINK_INFERENCE_ENABLED='true';
  try{
-  const provider=new OpenCodeIntentProvider();assert.deepEqual(await provider.interpret('Busca el más barato',{now:new Date().toISOString(),history:[]}),output);
-  assert.equal(created,1);assert.equal(prompted,1);assert.equal(deleted,1);
-  paid=true;await assert.rejects(()=>provider.interpret('Busca',{now:new Date().toISOString(),history:[]}),/zero-cost/);
-  assert.equal(prompted,1,'A paid model must never receive a prompt');
+   const provider=new NvidiaIntentProvider();assert.equal(provider.name,'nvidia-nemotron');assert.ok(provider.configured());
+   await assert.rejects(()=>provider.interpret('Busca el más barato',{now:new Date().toISOString(),history:[],memory:{}}),SyntaxError);
  }finally{
-  for(const[key,value]of Object.entries({OPENCODE_URL:previous.url,OPENCODE_SERVER_PASSWORD:previous.password,OPENCODE_INFERENCE_ENABLED:previous.enabled})){if(value===undefined)delete process.env[key];else process.env[key]=value;}
-  await new Promise<void>(resolve=>server.close(()=>resolve()));
- }
+   for(const[key,value]of Object.entries({NVIDIA_API_URL:previous.url,NVIDIA_API_KEY:previous.key,LINK_INFERENCE_ENABLED:previous.enabled})){if(value===undefined)delete process.env[key];else process.env[key]=value;}
+   await new Promise<void>(resolve=>server.close(()=>resolve()));
+  }
 });

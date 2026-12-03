@@ -1,12 +1,12 @@
 import { All,Controller,Get,Module,Req,Res,ServiceUnavailableException } from '@nestjs/common';
 import type { Response } from 'express';
 import { bootstrap,role,type AuthRequest } from '@parklink/runtime';
-const routes:Record<string,string>={auth:'IDENTITY_URL',spaces:'SUPPLY_URL',discovery:'DISCOVERY_URL',reservations:'RESERVATION_URL',operations:'RESERVATION_URL',payments:'PAYMENT_URL',notifications:'NOTIFICATION_URL',copilot:'AGENT_URL',audit:'AUDIT_URL'};
+const routes:Record<string,string>={auth:'IDENTITY_URL',spaces:'SUPPLY_URL',discovery:'DISCOVERY_URL',reservations:'RESERVATION_URL',operations:'RESERVATION_URL',payments:'PAYMENT_URL',notifications:'NOTIFICATION_URL',copilot:'AGENT_URL',link:'AGENT_URL',audit:'AUDIT_URL'};
 async function upstream(path:string,r:AuthRequest){
  const key=routes[path.split('/')[1]??''];if(!key||!process.env[key])throw new ServiceUnavailableException('Route unavailable');
  const headers:Record<string,string>={'Content-Type':'application/json','X-Correlation-Id':r.correlationId};
  for(const name of ['authorization','idempotency-key','x-signature','x-request-id']){const v=r.headers[name];if(typeof v==='string')headers[name]=v;}
- return fetch(`${process.env[key]}${path}`,{method:r.method,headers,body:['GET','HEAD'].includes(r.method)?undefined:JSON.stringify(r.body),signal:AbortSignal.timeout(path.startsWith('/copilot/chat')?50000:10000),redirect:'error'});
+ return fetch(`${process.env[key]}${path}`,{method:r.method,headers,body:['GET','HEAD'].includes(r.method)?undefined:JSON.stringify(r.body),signal:AbortSignal.timeout(path.startsWith('/copilot/chat')||path.startsWith('/link/chat')?50000:10000),redirect:'error'});
 }
 @Controller()class GatewayController{
  @Get('owner/dashboard')async dashboard(@Req()r:AuthRequest){

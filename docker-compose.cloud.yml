@@ -1,0 +1,61 @@
+x-runtime: &runtime
+  NODE_ENV: production
+  CORS_ORIGINS: https://parklink.189-24-38-198.sslip.io,https://parklink.centinella.tech
+
+services:
+  rabbitmq:
+    restart: unless-stopped
+    ports: !reset []
+  redis:
+    restart: unless-stopped
+  identity-service:
+    environment: *runtime
+  parking-supply-service:
+    environment: *runtime
+  parking-discovery-service:
+    environment: *runtime
+  reservation-service:
+    environment: *runtime
+  payment-service:
+    environment:
+      <<: *runtime
+      NODE_ENV: staging
+  notification-service:
+    environment: *runtime
+  conversational-agent-service:
+    environment: *runtime
+  audit-service:
+    environment: *runtime
+  gateway:
+    environment: *runtime
+    ports: !reset []
+    networks: [private, edge, coolify]
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: coolify
+      traefik.http.routers.parklink-api.rule: Host(`parklink-api.189-24-38-198.sslip.io`)
+      traefik.http.routers.parklink-api.entrypoints: https
+      traefik.http.routers.parklink-api.tls.certresolver: letsencrypt
+      traefik.http.services.parklink-api.loadbalancer.server.port: "3000"
+  owner-dashboard:
+    restart: unless-stopped
+    build:
+      args:
+        VITE_API_URL: https://parklink-api.189-24-38-198.sslip.io
+    ports: !reset []
+    networks: [edge, coolify]
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: coolify
+      traefik.http.routers.parklink-web.rule: Host(`parklink.189-24-38-198.sslip.io`)
+      traefik.http.routers.parklink-web.entrypoints: https
+      traefik.http.routers.parklink-web.tls.certresolver: letsencrypt
+      traefik.http.routers.parklink-web-canonical.rule: Host(`parklink.centinella.tech`)
+      traefik.http.routers.parklink-web-canonical.entrypoints: https
+      traefik.http.routers.parklink-web-canonical.tls.certresolver: letsencrypt
+      traefik.http.routers.parklink-web-canonical.service: parklink-web
+      traefik.http.services.parklink-web.loadbalancer.server.port: "8080"
+
+networks:
+  coolify:
+    external: true

@@ -5,7 +5,7 @@ The eight NestJS applications and Gateway run in independent processes/images. E
 ```mermaid
 flowchart LR
   Mobile[Original Flutter app adapted to ParkLink] --> Gateway
-  Web[Read-only React monitoring] --> Gateway
+  Web[React owner dashboard] --> Gateway
   Gateway --> Identity
   Gateway --> Supply
   Gateway --> Discovery
@@ -65,6 +65,6 @@ Late cancellation fees are intentionally unset. Without an approved configured p
 - Discovery uses durable PostGIS instead of the chapter V Redis-only projection, as requested; Redis is provisioned but unused.
 - Core domain policies are framework-free. Some application handlers currently access `pg` directly. Full repository ports, aggregate mappers and dependency injection throughout all eight contexts are **not complete**; this is not claimed as fully layered tactical DDD.
 - Internal HTTP is private-network HTTP in development. Production service-mesh mTLS, asymmetric JWT key distribution and per-service broker permissions must be completed by the platform integration.
-- Copilot now includes search, human-approved hold/pay/cancel proposals and a mobile double-tap sheet with an accessible button. The isolated OpenCode runtime is enabled locally; free-model inference timed out during verification, so a clearly labelled guided fallback remains available. Extension tools are not implemented. See [Copilot](copilot.md).
+- LINK provides search and human-approved hold, payment and cancellation proposals. It calls NVIDIA NIM for structured intent; authenticated ParkLink handlers execute approved commands. See [LINK](copilot.md).
 - Notification delivery is in-app only. Push/email are not implicitly enabled by retaining the original Firebase dependency.
 - No production SLO, throughput, fault-domain resilience, PCI compliance or fiscal-receipt compliance has been established by these tests.

@@ -43,14 +43,14 @@ docker compose up -d --build --wait
 node scripts/seed-rich.mjs
 ```
 
-`configure-local.mjs` genera credenciales locales aleatorias y no sobrescribe un archivo `.env` existente. En una instalación existente sin la contraseña del entorno aislado de OpenCode, ejecute `node scripts/configure-copilot.mjs`. Nunca imprima ni suba el archivo `.env`.
+`configure-local.mjs` genera credenciales locales aleatorias y no sobrescribe un archivo `.env` existente. Configure `NVIDIA_API_KEY` en ese archivo antes de iniciar Compose. No publique el archivo `.env`.
 
 | Componente | Dirección local |
 |---|---|
 | Pasarela de API pública | http://localhost:3000 |
-| Panel de propietarios de solo lectura | http://localhost:5173 |
+| Panel de propietarios: publicaciones, reservas e ingresos | http://localhost:5173 |
 | Administración de RabbitMQ | http://localhost:15672 (credenciales en el archivo privado `.env`) |
-| OpenCode, bases de datos y servicios internos | Solo en la red privada de Compose |
+| Bases de datos y servicios internos | Solo en la red privada de Compose |
 
 La carga de datos de prueba crea la cuenta local `cliente@parklink.test`. Su contraseña aleatoria está en `.local/demo-accounts.json`, archivo ignorado y con permisos 0600; no se distribuye una contraseña de producción. Los datos son ficticios y todos los pagos son de prueba. Al repetir la carga se conservan los identificadores y las claves de idempotencia. Consulte los [datos de desarrollo](docs/development-data.md).
 
@@ -71,7 +71,7 @@ Las compilaciones iOS pueden requerir ajustes de CocoaPods y firma en Xcode; con
 
 Pulse dos veces la pantalla principal autenticada o el botón accesible del asistente. Seleccione un intervalo y solicite los estacionamientos más cercanos o económicos. Las búsquedas y acciones utilizan servicios reales. Las modificaciones requieren una confirmación vinculada al recurso y al precio; una retención no significa por sí sola un cobro ni una reserva confirmada.
 
-El proceso independiente usa un servidor aislado OpenCode 1.19.5 y su SDK oficial, sin montar configuraciones ni credenciales personales. Consulte [la documentación del asistente](docs/copilot.md) para conocer los permisos, límites de datos y confirmaciones. La disponibilidad real de inferencia depende del proveedor; no debe asumirse que está funcionando sin comprobarla.
+LINK solicita una intención estructurada a Nemotron mediante NVIDIA NIM. El backend valida el resultado y ejecuta las operaciones autorizadas. Consulte [la documentación del asistente](docs/copilot.md) para ver los puntos de entrada, la configuración y el flujo de confirmación.
 
 ## Compilación y pruebas
 
@@ -85,9 +85,11 @@ npm audit --omit=dev
 
 Las pruebas de integración requieren los servicios locales de Compose y utilizan HTTP, PostgreSQL y RabbitMQ reales. Crean datos de prueba identificables y no reinician datos de producción. Para las pruebas móviles, ejecute `flutter analyze` y `flutter test` desde el repositorio `parklink-mobile`.
 
-`node scripts/copilot-smoke.mjs` requiere una respuesta generada por OpenCode y devuelve un error si no puede obtenerla. No debe informarse como una prueba de inferencia exitosa cuando el proveedor no esté disponible.
+`node scripts/copilot-smoke.mjs` comprueba el flujo de búsqueda de LINK contra una pasarela activa y una cuenta de desarrollo.
 
 ## Servicios independientes y despliegue
+
+La demo de Hostinger usa `docker-compose.cloud.yml` junto con `docker-compose.yml` y la red externa `coolify`. El archivo define las rutas HTTPS de la demo; las credenciales se configuran en el entorno del servidor.
 
 Cada servicio tiene su propio `package.json`, `Dockerfile`, directorio de migraciones y `.env.example`. Por ejemplo:
 
@@ -134,7 +136,7 @@ Los contratos de colas e intercambios se describen en la guía de RabbitMQ. La b
 - El adaptador de Mercado Pago está preparado, pero no está certificado ni probado con credenciales reales; los pagos de prueba no son cobros reales.
 - Deben completarse mTLS de producción, distribución de claves JWT asimétricas, permisos mínimos de base de datos y mensajería y políticas de salida.
 - Las métricas que superan la ventana actual de 500 registros se marcan como parciales; no se ha demostrado un objetivo de carga o servicio de producción.
-- No se ha realizado un despliegue externo, publicación de imágenes, consumo de IA de pago ni pagos reales.
+- La [demo web](https://parklink.centinella.tech/) utiliza [la pasarela de demostración](https://parklink-api.189-24-38-198.sslip.io/) y pagos de prueba.
 
 ## Notas sobre los repositorios públicos
 

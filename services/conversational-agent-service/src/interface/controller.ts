@@ -1,7 +1,7 @@
 import { Body,Controller,Param,ParseUUIDPipe,Post,Req,HttpCode,Get } from '@nestjs/common';
 import type { AuthRequest } from '@parklink/runtime';
 import { Copilot } from '../application/copilot';
-@Controller('copilot')export class CopilotController{
+@Controller(['copilot','link'])export class CopilotController{
  private readonly copilot=new Copilot();
  @Get('status')status(){return this.copilot.status();}
  @Post('chat')chat(@Body()body:unknown,@Req()r:AuthRequest){return this.copilot.chat(body,r);}

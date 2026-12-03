@@ -2,14 +2,20 @@ import {createHash,randomUUID} from 'node:crypto';
 import {z,HoldSchema,EXCHANGE} from '@parklink/contracts';
 import {ServiceUnavailableException,ConflictException,NotFoundException,ForbiddenException,HttpException} from '@nestjs/common';
 import {pool,transaction,enqueue,role,type AuthRequest} from '@parklink/runtime';
-import {ChatInputSchema,type ChatInput,type IntentProvider,type IntentContext,ACTION} from '../domain/intent';
-import {OpenCodeIntentProvider} from '../infrastructure/opencode';
+import {ChatInputSchema,directIntent,type ChatInput,type Intent,type IntentProvider,type IntentContext,ACTION} from '../domain/intent';
+import {NvidiaIntentProvider} from '../infrastructure/nvidia';
 
 interface SearchItem{id:string;revision:number;distance_m:number;body:Record<string,unknown>}
 const money=(amount:number)=>`S/ ${(amount/100).toFixed(2)}`;
+
+function clearIntent(message:string,intent:Intent):Intent{
+ const direct=directIntent(message);
+ return direct??intent;
+}
+
 export class Copilot{
  constructor(private readonly provider?:IntentProvider){}
- enabled(){if(process.env.COPILOT_ENABLED!=='true')throw new ServiceUnavailableException('Copilot está desactivado. Puedes usar la búsqueda visual.');}
+  enabled(){if(process.env.LINK_ENABLED!=='true')throw new ServiceUnavailableException('LINK está desactivado. Puedes usar la búsqueda visual.');}
  private async get(path:string,r:AuthRequest){
   const base=path.startsWith('/discovery')?process.env.DISCOVERY_URL:process.env.RESERVATION_URL;
   if(!base)throw new ServiceUnavailableException('Servicio no configurado');
@@ -20,9 +26,8 @@ export class Copilot{
   return response.json() as Promise<Record<string,unknown>>;
  }
  async status(){
-  const enabled=process.env.COPILOT_ENABLED==='true';let runtimeReady=false;
-  try{runtimeReady=await new OpenCodeIntentProvider().health();}catch{/* Readiness is reported, never invented. */}
-  return {enabled,configuredEngine:'opencode',runtimeReady,inferenceEnabled:process.env.OPENCODE_INFERENCE_ENABLED==='true',name:'ParkLink Copilot',sensitiveActionsRequireConfirmation:true};
+   const provider=new NvidiaIntentProvider();const runtimeReady=await provider.health();
+   return {enabled:process.env.LINK_ENABLED==='true',configuredEngine:provider.name,runtimeReady,inferenceEnabled:process.env.LINK_INFERENCE_ENABLED==='true',model:process.env.NVIDIA_MODEL??'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning',name:'LINK',sensitiveActionsRequireConfirmation:true};
  }
  private async proposal(kind:string,payload:Record<string,unknown>,summary:Record<string,unknown>,r:AuthRequest){
   const id=randomUUID();
@@ -95,36 +100,48 @@ export class Copilot{
    if(p.conversationId){const conversation=(await tx.query('SELECT actor_id,expires_at FROM conversations WHERE id=$1',[conversationId])).rows[0];if(!conversation||conversation.actor_id!==r.actor.id||conversation.expires_at.getTime()<=Date.now())throw new NotFoundException('La conversación venció');}
    else await tx.query('INSERT INTO conversations(id,actor_id) VALUES($1,$2)',[conversationId,r.actor.id]);
    await tx.query('INSERT INTO chat_turns(id,conversation_id,actor_id,request_hash,user_text) VALUES($1,$2,$3,$4,$5)',[p.requestId,conversationId,r.actor.id,hash,p.message]);
-   const history=(await tx.query("SELECT user_text,response->>'message' AS assistant FROM chat_turns WHERE conversation_id=$1 AND status='COMPLETE' ORDER BY created_at DESC LIMIT 6",[conversationId])).rows.reverse();
-   return {conversationId,history};
+    const history=(await tx.query("SELECT user_text,response->>'message' AS assistant FROM chat_turns WHERE conversation_id=$1 AND status='COMPLETE' ORDER BY created_at DESC LIMIT 6",[conversationId])).rows.reverse();
+    const memory=(await tx.query('SELECT state FROM conversation_memories WHERE conversation_id=$1 AND actor_id=$2',[conversationId,r.actor.id])).rows[0]?.state??{};
+    return {conversationId,history,memory};
   });
   if(claim.cached)return claim.cached;
   try{
-   const context:IntentContext={now:new Date().toISOString(),start:p.start,end:p.end,history:(claim.history??[]).map(h=>({user:String(h.user_text),assistant:String(h.assistant)}))};
-   const engine=this.provider??new OpenCodeIntentProvider();
+    const context:IntentContext={now:new Date().toISOString(),start:p.start,end:p.end,history:(claim.history??[]).map(h=>({user:String(h.user_text),assistant:String(h.assistant)})),memory:claim.memory??{}};
+    const engine=this.provider??new NvidiaIntentProvider();
    let intent;
-   try{intent=await engine.interpret(p.message,context);}
-   catch{await pool.query('DELETE FROM chat_turns WHERE id=$1 AND status=$2',[p.requestId,'PENDING']);throw new ServiceUnavailableException('OpenCode no está disponible. Inténtalo de nuevo más tarde.');}
+    try{intent=clearIntent(p.message,await engine.interpret(p.message,context));}
+     catch{intent=directIntent(p.message);if(!intent){await pool.query('DELETE FROM chat_turns WHERE id=$1 AND status=$2',[p.requestId,'PENDING']);throw new ServiceUnavailableException('LINK no está disponible. Inténtalo de nuevo más tarde.');}}
    const result=await this.executeIntent(intent,p,r);
-   const response={...result,conversationId:claim.conversationId,engine:engine.name,configuredEngine:'opencode'};
-   await pool.query("UPDATE chat_turns SET status='COMPLETE',response=$2 WHERE id=$1",[p.requestId,response]);
+    const response:Record<string,unknown>={...result,conversationId:claim.conversationId,engine:engine.name,configuredEngine:'nvidia-nemotron'};
+    await pool.query("UPDATE chat_turns SET status='COMPLETE',response=$2 WHERE id=$1",[p.requestId,response]);
+    await pool.query("INSERT INTO conversation_memories(conversation_id,actor_id,state) VALUES($1,$2,$3) ON CONFLICT(conversation_id) DO UPDATE SET state=EXCLUDED.state,updated_at=now()",[claim.conversationId,r.actor.id,{selectedSpaceId:(response.selected as SearchItem|undefined)?.id??p.selectedSpaceId,criteria:response.criteria,lastAction:response.action}]);
    await pool.query("UPDATE conversations SET updated_at=now(),expires_at=now()+interval '24 hours' WHERE id=$1",[claim.conversationId]);
    return response;
   }catch(error){await pool.query("UPDATE chat_turns SET status='FAILED' WHERE id=$1",[p.requestId]);throw error;}
  }
  private async executeIntent(intent:Awaited<ReturnType<IntentProvider['interpret']>>,p:ChatInput,r:AuthRequest):Promise<Record<string,unknown>>{
-  if(intent.action===ACTION.CLARIFY)return {message:'Puedo buscar espacios cercanos o económicos, consultar tus reservas y preparar una reserva, cancelación o pago. ¿Qué necesitas?',action:'clarify'};
+   if(intent.action===ACTION.CLARIFY)return {message:'Puedo buscar espacios cercanos o económicos, consultar tus reservas y preparar una reserva, cancelación o pago. ¿Qué necesitas?',state:'ready',intent:'clarify',action:'clarify'};
   if(intent.action===ACTION.LIST||([ACTION.PAY,ACTION.CANCEL] as string[]).includes(intent.action)&&!intent.reservationId){
    const data=await this.get('/reservations/mine',r) as unknown as Array<Record<string,unknown>>;
-   return {message:intent.action===ACTION.LIST?'Estas son tus reservas registradas.':'Selecciona la reserva sobre la que quieres actuar.',action:intent.action,reservations:data.slice(0,20)};
+    return {message:intent.action===ACTION.LIST?'Estas son tus reservas registradas.':'Selecciona la reserva sobre la que quieres actuar.',state:'ready',intent:intent.action,action:intent.action,reservations:data.slice(0,20)};
   }
-  if(intent.action===ACTION.PAY||intent.action===ACTION.CANCEL){const proposal=await this.proposeAction({action:intent.action,reservationId:intent.reservationId},r);return {message:'Revisa los datos y confirma para continuar. Todavía no se ha realizado ninguna operación.',action:intent.action,proposal};}
-  const start=p.start??intent.start,end=p.end??intent.end;
-  if(intent.action===ACTION.RESERVE&&(!start||!end))return {message:'¿Qué día y en qué horario necesitas el estacionamiento? Puedes elegir ingreso y salida en el selector.',action:'clarify',requiresInterval:true};
-  const params=new URLSearchParams({latitude:String(p.latitude),longitude:String(p.longitude),radius:String(p.radius),text:intent.text,sort:intent.sort,limit:'5',...(intent.maxRate?{maxRate:String(intent.maxRate)}:{}),...(start&&end?{start,end}:{})});
+  if(intent.action===ACTION.PAY||intent.action===ACTION.CANCEL){const proposal=await this.proposeAction({action:intent.action,reservationId:intent.reservationId},r);return {message:'Revisa los datos y confirma para continuar. Todavía no se ha realizado ninguna operación.',state:'awaiting_confirmation',intent:intent.action,action:intent.action,proposal};}
+   const start=p.start??intent.start,end=p.end??intent.end;
+   if(intent.action===ACTION.RESERVE&&(!start||!end))return {message:'¿Qué día y en qué horario necesitas el estacionamiento? Puedes elegir ingreso y salida en el selector.',state:'awaiting_interval',intent:'clarify',action:'clarify',requiresInterval:true};
+   if(intent.action===ACTION.RESERVE&&p.selectedSpaceId){
+    const proposal=await this.propose({spaceId:p.selectedSpaceId,start,end},r,true);
+    return {message:`Preparé ${String(proposal.summary.title)}. Revisa el importe y el horario antes de reservar y pagar.`,state:'awaiting_confirmation',intent:'reserve',action:'reserve',proposal};
+   }
+  const radius=Math.min(p.radius,intent.maxDistance??p.radius);
+  const params=new URLSearchParams({latitude:String(p.latitude),longitude:String(p.longitude),radius:String(radius),text:intent.text,sort:intent.sort,limit:'5',...(intent.maxRate?{maxRate:String(intent.maxRate)}:{}),...(start&&end?{start,end}:{})});
   const found=await this.get(`/discovery/search?${params}`,r);const items=found.items as SearchItem[];
-  if(!items.length)return {message:'No encontré espacios que coincidan en esta zona y horario. Prueba otra zona o intervalo.',action:'search',items:[]};
-  if(intent.action===ACTION.RESERVE){const selected=items[0]!;const proposal=await this.propose({spaceId:selected.id,start,end,expectedAmount:undefined},r,true);return {message:`Elegí la opción ${intent.sort==='cheapest'?'más económica':'más cercana'} dentro de ${(p.radius/1000).toFixed(1)} km. Revisa el importe y el horario antes de pagar.`,action:'reserve',items:[selected],proposal};}
-  return {message:`Encontré ${items.length} opciones ordenadas por ${intent.sort==='cheapest'?'menor precio':'menor distancia'}. La disponibilidad se valida de nuevo al reservar.`,action:'search',items};
+  const criteria={sort:intent.sort,text:intent.text,maxRate:intent.maxRate,radius,start,end};
+  if(!items.length)return {message:'No encontré espacios que coincidan en esta zona y horario. Prueba otra zona o intervalo.',state:'ready',intent:'search',action:'search',criteria,items:[]};
+  const selected=intent.action===ACTION.RESERVE
+   ? items.find(item=>item.id===p.selectedSpaceId)??items[0]!
+   : items[Math.min(intent.alternative?1:0,items.length-1)]!;
+  if(intent.action===ACTION.RESERVE){const proposal=await this.propose({spaceId:selected.id,start,end,expectedAmount:undefined},r,true);return {message:`Preparé ${String(selected.body.title)}. Revisa el importe y el horario antes de reservar y pagar.`,state:'awaiting_confirmation',intent:'reserve',action:'reserve',criteria,items:[selected],selected,proposal};}
+  const detail=`${Math.round(selected.distance_m)} metros de distancia y ${money(Number(selected.body.hourlyRate))} por hora`;
+  return {message:`Encontré ${String(selected.body.title)}, a ${detail}. ¿Deseas reservar este lugar?`,state:'ready',intent:'search',action:'search',criteria,items,intentAlternative:intent.alternative,selected};
  }
 }

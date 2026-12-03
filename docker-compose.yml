@@ -9,7 +9,7 @@ x-app: &app
     PORT: 3000
     JWT_SECRET: ${JWT_SECRET:?Run node scripts/configure-local.mjs}
     AMQP_URL: amqp://parklink:${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD}@rabbitmq:5672
-    CORS_ORIGINS: http://localhost:5173
+    CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173}
     RATE_LIMIT_PER_MINUTE: 600
 x-db: &db
   image: postgres:16-alpine
@@ -124,12 +124,12 @@ services:
     environment:
       <<: *env
       DATABASE_URL: postgresql://agent:${AGENT_DB_PASSWORD}@agent-db:5432/agent
-      COPILOT_ENABLED: 'true'
+      LINK_ENABLED: 'true'
       DISCOVERY_URL: http://parking-discovery-service:3000
       RESERVATION_URL: http://reservation-service:3000
-      OPENCODE_URL: http://opencode-runtime:4096
-      OPENCODE_SERVER_PASSWORD: ${OPENCODE_SERVER_PASSWORD:?Run node scripts/configure-copilot.mjs}
-      OPENCODE_INFERENCE_ENABLED: 'true'
+      NVIDIA_API_KEY: ${NVIDIA_API_KEY:?Set NVIDIA_API_KEY in .env}
+      NVIDIA_MODEL: nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
+      LINK_INFERENCE_ENABLED: 'true'
     depends_on: {agent-db: {condition: service_healthy}, rabbitmq: {condition: service_healthy}}
   audit-service:
     <<: *app
@@ -157,24 +157,6 @@ services:
     build: {context: ., dockerfile: apps/owner-dashboard/Dockerfile}
     ports: ['127.0.0.1:5173:8080']
     networks: [edge]
-  opencode-runtime:
-    build: {context: ., dockerfile: infrastructure/opencode/Dockerfile}
-    restart: unless-stopped
-    init: true
-    networks: [private]
-    read_only: true
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
-    environment:
-      OPENCODE_SERVER_PASSWORD: ${OPENCODE_SERVER_PASSWORD:?Run node scripts/configure-copilot.mjs}
-    tmpfs:
-      - /tmp:rw,noexec,nosuid,size=128m
-      - /home/node/.cache:rw,nosuid,uid=1000,gid=1000,size=256m
-      - /home/node/.config:rw,noexec,nosuid,uid=1000,gid=1000,size=16m
-      - /home/node/.local/share:rw,noexec,nosuid,uid=1000,gid=1000,size=128m
-      - /home/node/.local/state:rw,noexec,nosuid,uid=1000,gid=1000,size=32m
-    mem_limit: 768m
-    cpus: 1.5
 networks:
   private: {}
   edge: {}
